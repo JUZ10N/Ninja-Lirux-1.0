@@ -3,5 +3,5 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
-  <Project Path="Ninja Lirux 1.0/Ninja Lirux 1.0.vcxproj" />
+  <Project Path="Ninja Lirux 1.0/Ninja Lirux 1.0.vcxproj" Id="57cf9952-fa85-4c30-bccd-eca9c1b22be7" />
 </Solution>

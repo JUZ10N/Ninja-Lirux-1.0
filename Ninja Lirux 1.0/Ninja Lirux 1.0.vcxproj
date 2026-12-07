@@ -24,6 +24,7 @@
     <ProjectGuid>{57cf9952-fa85-4c30-bccd-eca9c1b22be7}</ProjectGuid>
     <RootNamespace>NinjaLirux10</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <ProjectName>Ninja Lirux 2.0</ProjectName>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
@@ -145,12 +146,99 @@
     </Manifest>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="Ninja Lirux 1.0.cpp" />
+    <ClInclude Include="GameTypes.h" />
+    <ClInclude Include="AudioSystem.h" />
+    <ClInclude Include="AssetManager.h" />
+    <ClInclude Include="LevelBuilder.h" />
+    <ClInclude Include="Game.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="NinjaLiruxGame.h" />
+    <ClCompile Include="Ninja Lirux 1.0.cpp" />
+    <ClCompile Include="AudioSystem.cpp" />
+    <ClCompile Include="AssetManager.cpp" />
+    <ClCompile Include="LevelBuilder.cpp" />
+    <ClCompile Include="Game.cpp" />
+    <ClCompile Include="GameRender.cpp" />
+    <Content Include="assets\Neon Ninja Coin Sprite Sheet.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\purple_ninja_sfml_spritesheet.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\pixil-frame-2-platform.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\Enemy_Boss_sprite.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\Enemy_minions_sprite.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\Sword_Model_.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\archer_sheet.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\archer_arrow.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\skeleton_bat_sheet.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\Ninja Lirux 2.0 Neon Moonlit Logo.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\Moonlit Ninja Deck.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\Ninja Trap Atlas.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\Princess Idle.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\Princess Rescued.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\Princess Portrait.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="assets\Moonlit Ninja and Princess Ending.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="audio\slash-audio.mp3">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="audio\jump-audio.mp3">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="audio\ending-song.mp3">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <Target Name="CopyFloatingPlatformArtwork" AfterTargets="Build">
+    <MakeDir Directories="$(OutDir)assets" />
+    <Copy SourceFiles="$(ProjectDir)assets\pixil-frame-2-platform.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)assets\Sword_Model_.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)assets\Enemy_Boss_sprite.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)assets\Enemy_minions_sprite.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)assets\archer_sheet.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)assets\archer_arrow.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)assets\skeleton_bat_sheet.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)assets\Ninja Lirux 2.0 Neon Moonlit Logo.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)assets\Moonlit Ninja Deck.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)assets\Ninja Trap Atlas.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)assets\Princess Idle.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)assets\Princess Rescued.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)assets\Princess Portrait.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)assets\Moonlit Ninja and Princess Ending.png" DestinationFolder="$(OutDir)assets" SkipUnchangedFiles="true" />
+    <MakeDir Directories="$(OutDir)audio" />
+    <Copy SourceFiles="$(ProjectDir)audio\slash-audio.mp3" DestinationFolder="$(OutDir)audio" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)audio\jump-audio.mp3" DestinationFolder="$(OutDir)audio" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)audio\ending-song.mp3" DestinationFolder="$(OutDir)audio" SkipUnchangedFiles="true" />
+  </Target>
 </Project>
