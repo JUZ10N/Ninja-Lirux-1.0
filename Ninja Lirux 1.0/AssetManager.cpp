@@ -7,6 +7,46 @@
 	{
 		namespace
 		{
+			// The princess art is magenta and purple instead of the shinobi's
+			// blue-violet kit, so her palette shift keys off the red channel.
+			sf::Image recolorPrincessToSkin(const sf::Image& source, const Skin& skin)
+			{
+				sf::Image recolored = source;
+				const sf::Vector2u size = source.getSize();
+				for (unsigned y = 0; y < size.y; ++y)
+				{
+					for (unsigned x = 0; x < size.x; ++x)
+					{
+						const sf::Color px = source.getPixel({x, y});
+						if (px.a == 0) continue;
+
+						const unsigned darkest = std::min({px.r, px.g, px.b});
+						if (darkest > 196) continue;                        // white gown trim, sparkles
+						if (px.r > 150 && px.g > 96 && px.b < 120 && px.r > px.b + 40) continue;   // crown gold
+						if (px.r > 150 && px.g > 90 && px.b > 70 && px.r > px.b + 45 && px.g > px.b) continue; // skin
+
+						const bool magentaDress = px.r > px.g + 26;
+						const bool violetHair = px.b > px.r + 8 && px.b > px.g + 12;
+						if (!magentaDress && !violetHair) continue;
+
+						const float brightness = static_cast<float>(px.r + px.g + px.b) / 3.f;
+						if (brightness > 145.f)
+						{
+							const float glowMix = std::clamp((brightness - 145.f) / 95.f, 0.f, 1.f);
+							const sf::Color target = lerpColor(skin.accent, skin.trail, glowMix);
+							recolored.setPixel({x, y}, {target.r, target.g, target.b, px.a});
+						}
+						else
+						{
+							const float accentMix = std::clamp((brightness - 30.f) / 98.f, 0.f, 0.78f);
+							const sf::Color target = lerpColor(skin.suit, skin.accent, accentMix);
+							recolored.setPixel({x, y}, {target.r, target.g, target.b, px.a});
+						}
+					}
+				}
+				return recolored;
+			}
+
 			struct LoadingStageDef
 			{
 				const char* label;
@@ -260,6 +300,7 @@
 				"..\\..\\Ninja Lirux 1.0\\assets\\Moonlit Ninja and Princess Ending.png",
 				"..\\assets\\Moonlit Ninja and Princess Ending.png"
 			}}, true);
+			loadPrincessPlayerSheets();
 			break;
 		default:
 			break;
@@ -532,7 +573,11 @@
 		float stateDuration, bool facingRight, sf::Color tint) const
 	{
 		(void)katanaIndex;
-		if (avatar == AvatarClass::Marksman)
+		if (avatar == AvatarClass::Princess)
+		{
+			drawPrincessPlayer(window, feetPos, scale, skinIndex, state, stateTime, stateDuration, facingRight, tint);
+		}
+		else if (avatar == AvatarClass::Marksman)
 		{
 			drawMarksmanSprite(window, feetPos, scale, skinIndex, bowIndex, state, stateTime, stateDuration, facingRight, tint);
 		}
@@ -557,7 +602,8 @@
 			sprite.setOrigin({78.f, originY});
 			sprite.setScale({(facingRight ? 1.f : -1.f) * cellScale * scale, cellScale * scale});
 			const float idleBob = (state == NinjaAnimState::Idle) ? std::sin(stateTime * 3.2f) * 1.2f * scale : 0.f;
-			sprite.setPosition({feetPos.x, feetPos.y + idleBob});
+			// Snap to whole pixels so fractional sheet scales never shimmer.
+			sprite.setPosition({std::round(feetPos.x), std::round(feetPos.y + idleBob)});
 			sprite.setColor(tint);
 			window.draw(sprite);
 			return;
@@ -590,7 +636,8 @@
 			sprite.setOrigin({cell * 0.5f, footY});
 			sprite.setScale({(facingRight ? 1.f : -1.f) * sheetScale * scale, sheetScale * scale});
 			const float idleBob = (state == NinjaAnimState::Idle) ? std::sin(stateTime * 3.2f) * 1.1f * scale : 0.f;
-			sprite.setPosition({feetPos.x, feetPos.y + idleBob});
+			// Snap to whole pixels so fractional sheet scales never shimmer.
+			sprite.setPosition({std::round(feetPos.x), std::round(feetPos.y + idleBob)});
 			sprite.setColor(tint);
 			window.draw(sprite);
 			return;
@@ -762,6 +809,106 @@
 		}
 	}
 
+	void AssetManager::loadPrincessPlayerSheets()
+	{
+		if (!loadPrincessPlayerSource()) return;
+		bool all = true;
+		for (std::size_t s = 0; s < Skins.size(); ++s) all = loadPrincessPlayerSkin(s) && all;
+		princessPlayerLoaded = all;
+	}
+
+	bool AssetManager::loadPrincessPlayerSource()
+	{
+		const std::array<const char*, 4> paths{{
+			"assets\\princess_player_sheet.png",
+			"Ninja Lirux 1.0\\assets\\princess_player_sheet.png",
+			"..\\..\\Ninja Lirux 1.0\\assets\\princess_player_sheet.png",
+			"..\\assets\\princess_player_sheet.png"
+		}};
+
+		princessPlayerSourceReady = false;
+		for (const char* path : paths)
+		{
+			if (!princessPlayerSource.loadFromFile(path)) continue;
+			const sf::Vector2u size = princessPlayerSource.getSize();
+			if (size.x < 900 || size.y < 2000)
+			{
+				std::cerr << "Princess player sheet smaller than 900x2000.\n";
+				return false;
+			}
+			princessPlayerSourceReady = true;
+			return true;
+		}
+
+		std::cerr << "Unable to load princess_player_sheet.png; using fallback princess.\n";
+		return false;
+	}
+
+	bool AssetManager::loadPrincessPlayerSkin(std::size_t skinIndex)
+	{
+		if (!princessPlayerSourceReady || skinIndex >= Skins.size()) return false;
+		std::unique_ptr<sf::Texture> texture = std::make_unique<sf::Texture>();
+		if (!texture->loadFromImage(recolorPrincessToSkin(princessPlayerSource, Skins[skinIndex]))) return false;
+		texture->setSmooth(false);
+		princessPlayerTextures[skinIndex] = std::move(texture);
+		return true;
+	}
+
+	namespace
+	{
+		// Rows of assets/princess_player_sheet.png (168x168 cells, feet on y=164).
+		std::pair<int, int> resolvePrincessCell(NinjaAnimState state, float stateTime, float stateDuration)
+		{
+			const float progress = stateDuration > 0.f ? std::clamp(stateTime / stateDuration, 0.f, 0.999f) : 0.f;
+			switch (state)
+			{
+			case NinjaAnimState::Idle:   return {0, static_cast<int>(stateTime * 6.f) % 4};
+			case NinjaAnimState::Run:    return {1, static_cast<int>(stateTime * 13.f) % 5};
+			case NinjaAnimState::Jump:   return {3, std::clamp(static_cast<int>(stateTime * 9.f), 0, 4)};
+			case NinjaAnimState::Fall:   return {4, static_cast<int>(stateTime * 8.f) % 5};
+			case NinjaAnimState::Slash1: return {5, std::clamp(static_cast<int>(progress * 3.f), 0, 2)};
+			case NinjaAnimState::Slash2: return {5, std::clamp(2 + static_cast<int>(progress * 3.f), 0, 5)};
+			case NinjaAnimState::Slash3: return {5, std::clamp(3 + static_cast<int>(progress * 3.f), 0, 5)};
+			case NinjaAnimState::Dash:   return {7, std::clamp(static_cast<int>(progress * 5.f), 0, 4)};
+			case NinjaAnimState::Guard:  return {11, std::clamp(static_cast<int>(stateTime * 8.f), 0, 2)};
+			case NinjaAnimState::Hurt:   return {8, static_cast<int>(stateTime * 10.f) % 6};
+			case NinjaAnimState::Death:  return {9, std::clamp(static_cast<int>(progress * 5.f), 0, 4)};
+			case NinjaAnimState::Crouch: return {10, static_cast<int>(stateTime * 5.f) % 4};
+			// Row 12 is her orb-casting cycle (she holds the moonfire bolt in frames
+			// 2-3), and row 6 frame 3 is the royal bloom pose from the skill sheet.
+			case NinjaAnimState::Throw:    return {12, std::clamp(static_cast<int>(progress * 4.f), 0, 3)};
+			case NinjaAnimState::Ultimate: return {6, 3};
+			}
+			return {0, 0};
+		}
+	}
+
+	void AssetManager::drawPrincessPlayer(sf::RenderTarget& window, sf::Vector2f feetPos, float scale,
+		int skinIndex, NinjaAnimState state, float stateTime, float stateDuration,
+		bool facingRight, sf::Color tint) const
+	{
+		const std::size_t sIdx = static_cast<std::size_t>(std::clamp(skinIndex, 0, static_cast<int>(Skins.size()) - 1));
+		if (princessPlayerLoaded && princessPlayerTextures[sIdx])
+		{
+			const auto [row, col] = resolvePrincessCell(state, stateTime, stateDuration);
+			// A clean 2:1 downsample of the 168px cells keeps her pixels even.
+			constexpr float cellScale = 0.50f;
+			sf::Sprite sprite(*princessPlayerTextures[sIdx]);
+			sprite.setTextureRect(sf::IntRect({col * 168, row * 168}, {168, 168}));
+			sprite.setOrigin({84.f, 164.f});
+			sprite.setScale({(facingRight ? 1.f : -1.f) * cellScale * scale, cellScale * scale});
+			const float idleBob = (state == NinjaAnimState::Idle) ? std::sin(stateTime * 3.2f) * 1.2f * scale : 0.f;
+			// Snap to whole pixels so fractional sheet scales never shimmer.
+			sprite.setPosition({std::round(feetPos.x), std::round(feetPos.y + idleBob)});
+			sprite.setColor(tint);
+			window.draw(sprite);
+			return;
+		}
+
+		// Fallback keeps her playable from the static rescue artwork.
+		drawPrincess(window, feetPos, 92.f * scale, false, facingRight, tint);
+	}
+
 	void AssetManager::drawNinjaAfterimage(sf::RenderWindow& window, const Afterimage& ghost, int skinIndex) const
 	{
 		const float alphaRatio = std::clamp(ghost.life / std::max(0.01f, ghost.maxLife), 0.f, 1.f);
@@ -769,6 +916,13 @@
 		if (ghost.avatar == AvatarClass::Marksman)
 		{
 			drawMarksmanSprite(window, ghost.position, 1.f, skinIndex, 0, NinjaAnimState::Dash, 0.05f, 0.16f,
+				ghost.facingRight, {ghost.color.r, ghost.color.g, ghost.color.b, alpha});
+			return;
+		}
+
+		if (ghost.avatar == AvatarClass::Princess)
+		{
+			drawPrincessPlayer(window, ghost.position, 1.f, skinIndex, NinjaAnimState::Dash, 0.05f, 0.16f,
 				ghost.facingRight, {ghost.color.r, ghost.color.g, ghost.color.b, alpha});
 			return;
 		}

@@ -11,6 +11,7 @@ namespace ninja_lirux
 	{
 		assets.beginLoading();
 		loadProgress();
+		if (fullscreen) applyDisplayMode();
 
 		// Petals and embers for the loading screen backdrop.
 		std::uniform_real_distribution<float> screenX(0.f, static_cast<float>(ScreenWidth));
@@ -99,7 +100,7 @@ namespace ninja_lirux
 		prevMouseLeft = ml;
 		prevMouseRight = mr;
 
-		mousePos = window.mapPixelToCoords(sf::Mouse::getPosition(window), window.getDefaultView());
+		mousePos = window.mapPixelToCoords(sf::Mouse::getPosition(window), uiView);
 	}
 
 	bool Game::keyDown(sf::Keyboard::Key key) const
@@ -152,6 +153,8 @@ namespace ninja_lirux
 			<< ' ' << highestWave << ' ' << totalKills;
 		for (bool owned : ownedKatanas) save << ' ' << owned;
 		for (bool owned : ownedBows) save << ' ' << owned;
+		save << ' ' << (princessUnlocked ? 1 : 0);
+		save << ' ' << royalFocusLevel << ' ' << moonBloomLevel << ' ' << (fullscreen ? 1 : 0);
 		save << '\n';
 		saveWarning = !save.good();
 	}
@@ -187,7 +190,8 @@ namespace ninja_lirux
 		int savedAvatar = 0, savedKatana = 0, savedBow = 0, savedBestWave = 0, savedTotalKills = 0;
 		if (save >> savedAvatar >> savedKatana >> savedBow >> savedBestWave >> savedTotalKills)
 		{
-			avatarClass = (savedAvatar == 1) ? AvatarClass::Marksman : AvatarClass::Shinobi;
+			avatarClass = (savedAvatar == 1) ? AvatarClass::Marksman
+				: (savedAvatar == 2 ? AvatarClass::Princess : AvatarClass::Shinobi);
 			highestWave = std::max(0, savedBestWave);
 			totalKills = std::max(0, savedTotalKills);
 			for (auto& ok : ownedKatanas)
@@ -200,6 +204,17 @@ namespace ninja_lirux
 				int v = 0;
 				if (save >> v) ob = (v != 0);
 			}
+			int savedPrincessUnlock = 0;
+			if (save >> savedPrincessUnlock) princessUnlocked = (savedPrincessUnlock != 0);
+			int savedFocus = 0, savedBloom = 0;
+			if (save >> savedFocus >> savedBloom)
+			{
+				royalFocusLevel = std::clamp(savedFocus, 0, MaxUpgradeLevel);
+				moonBloomLevel = std::clamp(savedBloom, 0, MaxUpgradeLevel);
+			}
+			int savedFullscreen = 0;
+			if (save >> savedFullscreen) fullscreen = (savedFullscreen != 0);
+			if (avatarClass == AvatarClass::Princess && !princessUnlocked) avatarClass = AvatarClass::Shinobi;
 			ownedKatanas[0] = true;
 			ownedBows[0] = true;
 			equippedKatana = std::clamp(savedKatana, 0, 4);
@@ -207,6 +222,38 @@ namespace ninja_lirux
 			equippedBow = std::clamp(savedBow, 0, 4);
 			if (!ownedBows[static_cast<std::size_t>(equippedBow)]) equippedBow = 0;
 		}
+	}
+
+	void Game::refreshUiView()
+	{
+		const sf::Vector2u size = window.getSize();
+		uiView = sf::View(sf::FloatRect({0.f, 0.f},
+			{static_cast<float>(ScreenWidth), static_cast<float>(ScreenHeight)}));
+		if (size.x == 0 || size.y == 0) return;
+
+		// Letterbox the fixed play area into the real screen so nothing stretches.
+		const float fit = std::min(static_cast<float>(size.x) / static_cast<float>(ScreenWidth),
+			static_cast<float>(size.y) / static_cast<float>(ScreenHeight));
+		const float viewW = static_cast<float>(ScreenWidth) * fit / static_cast<float>(size.x);
+		const float viewH = static_cast<float>(ScreenHeight) * fit / static_cast<float>(size.y);
+		uiView.setViewport(sf::FloatRect({(1.f - viewW) * 0.5f, (1.f - viewH) * 0.5f}, {viewW, viewH}));
+	}
+
+	void Game::applyDisplayMode()
+	{
+		if (fullscreen)
+		{
+			window.create(sf::VideoMode::getDesktopMode(), "Ninja Lirux 2.0",
+				sf::Style::Titlebar | sf::Style::Close, sf::State::Fullscreen);
+		}
+		else
+		{
+			window.create(sf::VideoMode({ScreenWidth, ScreenHeight}), "Ninja Lirux 2.0",
+				sf::Style::Titlebar | sf::Style::Close, sf::State::Windowed);
+		}
+		window.setFramerateLimit(60);
+		window.setKeyRepeatEnabled(false);
+		refreshUiView();
 	}
 
 	void Game::returnToLobby()
@@ -259,6 +306,7 @@ namespace ninja_lirux
 		ammo = 5;
 		ammoRegenTimer = 0.f;
 		ultimate = 0.f;
+		bloomBuffTimer = bloomAnimTimer = 0.f;
 		comboStep = 0;
 		styleCombo = 0;
 		runKills = 0;
@@ -333,6 +381,7 @@ namespace ninja_lirux
 		ammo = 5;
 		ammoRegenTimer = 0.f;
 		ultimate = 25.f;
+		bloomBuffTimer = bloomAnimTimer = 0.f;
 		comboStep = 0;
 		styleCombo = 0;
 		runKills = 0;
@@ -477,6 +526,12 @@ namespace ninja_lirux
 		floatingTexts.push_back({pos, {0.f, -58.f}, label, color, size, 0.85f, 0.85f});
 	}
 
+	float Game::playerDamageMult() const
+	{
+		// Moon Bloom doubles every hit the princess lands while the petal aura holds.
+		return (avatarClass == AvatarClass::Princess && bloomBuffTimer > 0.f) ? 2.f : 1.f;
+	}
+
 	void Game::hitEnemiesInArc(float range, float damage, bool finisher, float chillDur, bool shockwave)
 	{
 		int hitCount = 0;
@@ -494,7 +549,7 @@ namespace ninja_lirux
 			if (!inFront) continue;
 			if (std::abs((enemy.position.y + (enemy.boss ? 44.f : 27.f)) - (playerPosition.y + 30.f)) > 98.f) continue;
 
-			const float finalDamage = damage * (enemy.stunTimer > 0.f ? 1.5f : 1.f);
+			const float finalDamage = damage * playerDamageMult() * (enemy.stunTimer > 0.f ? 1.5f : 1.f);
 			enemy.health -= finalDamage;
 			enemy.hitFlash = 0.22f;
 			if (chillDur > 0.f) enemy.chillTimer = std::max(enemy.chillTimer, chillDur);
@@ -559,6 +614,15 @@ namespace ninja_lirux
 	void Game::update(float dt)
 	{
 		updateInputSnapshot();
+
+		// F11 flips windowed / fullscreen from any screen, and remembers it.
+		if (keyJustPressed(sf::Keyboard::Key::F11))
+		{
+			fullscreen = !fullscreen;
+			applyDisplayMode();
+			saveProgress();
+		}
+
 		updateWeather(dt);
 
 		if (screen == Screen::Loading)
@@ -775,17 +839,53 @@ namespace ninja_lirux
 			return;
 		}
 
+		if (screen == Screen::CharacterSelect)
+		{
+			if (left) charChoice = (charChoice + 2) % 3;
+			if (right) charChoice = (charChoice + 1) % 3;
+			if (mouseLeftClicked)
+			{
+				for (int i = 0; i < 3; ++i)
+				{
+					const float x = 110.f + static_cast<float>(i) * 360.f;
+					if (isHovering(makeRect(x, 214.f, 340.f, 382.f))) charChoice = i;
+				}
+			}
+			if (enter || mouseLeftClicked)
+			{
+				if (mouseLeftClicked && isHovering(makeRect(78.f, 630.f, 240.f, 42.f)))
+				{
+					screen = Screen::Lobby;
+					return;
+				}
+				const AvatarClass picked = (charChoice == 0) ? AvatarClass::Shinobi
+					: (charChoice == 1 ? AvatarClass::Marksman : AvatarClass::Princess);
+				if (picked == AvatarClass::Princess && !princessUnlocked)
+				{
+					audio.play(SoundEffect::Shield, 0.8f, 0.6f);
+					return;
+				}
+				avatarClass = picked;
+				audio.play(SoundEffect::Pickup, 1.1f, 0.8f);
+				saveProgress();
+				screen = Screen::Lobby;
+			}
+			return;
+		}
+
 		if (screen == Screen::Lobby)
 		{
 			if (left) lobbyChoice = (lobbyChoice + 5) % 6;
 			if (right) lobbyChoice = (lobbyChoice + 1) % 6;
 			if (up || down) lobbyChoice = (lobbyChoice + 3) % 6;
+			// The armory has nothing for a magic user, so skip that card.
+			if (avatarClass == AvatarClass::Princess && lobbyChoice == 2) lobbyChoice = 3;
 
 			if (keyJustPressed(sf::Keyboard::Key::Tab))
 			{
-				avatarClass = (avatarClass == AvatarClass::Shinobi) ? AvatarClass::Marksman : AvatarClass::Shinobi;
-				audio.play(SoundEffect::Pickup, 1.1f, 0.7f);
-				saveProgress();
+				charChoice = static_cast<int>(avatarClass);
+				screen = Screen::CharacterSelect;
+				return;
 			}
 
 			if (mouseLeftClicked)
@@ -793,9 +893,8 @@ namespace ninja_lirux
 				// Avatar switcher pill at top-right/center
 				if (isHovering(makeRect(78.f, 152.f, 440.f, 48.f)))
 				{
-					avatarClass = (avatarClass == AvatarClass::Shinobi) ? AvatarClass::Marksman : AvatarClass::Shinobi;
-					audio.play(SoundEffect::Pickup, 1.1f, 0.75f);
-					saveProgress();
+					charChoice = static_cast<int>(avatarClass);
+					screen = Screen::CharacterSelect;
 					return;
 				}
 				if (isHovering(makeRect(78.f, 616.f, 240.f, 40.f)))
@@ -823,7 +922,16 @@ namespace ninja_lirux
 			{
 				if (lobbyChoice == 0) { if (gameMode == GameMode::Endless) gameMode = GameMode::Normal; screen = Screen::Map; }
 				else if (lobbyChoice == 1) startEndlessMode();
-				else if (lobbyChoice == 2) { shopWeaponIndex = (shopTab == 0) ? equippedKatana : equippedBow; screen = Screen::WeaponShop; }
+				else if (lobbyChoice == 2)
+				{
+					if (avatarClass == AvatarClass::Princess)
+					{
+						audio.play(SoundEffect::Shield, 0.8f, 0.6f);
+						return;
+					}
+					shopWeaponIndex = (shopTab == 0) ? equippedKatana : equippedBow;
+					screen = Screen::WeaponShop;
+				}
 				else if (lobbyChoice == 3) screen = Screen::Inventory;
 				else if (lobbyChoice == 4) screen = Screen::SkinShop;
 				else screen = Screen::Forge;
@@ -868,6 +976,12 @@ namespace ninja_lirux
 
 		if (screen == Screen::WeaponShop)
 		{
+			if (avatarClass == AvatarClass::Princess)
+			{
+				// No armory for the princess: any input takes her back to the lobby.
+				if (enter || mouseLeftClicked) screen = Screen::Lobby;
+				return;
+			}
 			if (left) shopWeaponIndex = (shopWeaponIndex + 4) % 5;
 			if (right) shopWeaponIndex = (shopWeaponIndex + 1) % 5;
 			if (up || down) shopTab = 1 - shopTab;
@@ -1062,7 +1176,9 @@ namespace ninja_lirux
 			}
 			if (activateUpgrade)
 			{
-				int& level = (forgeChoice == 0) ? swordLevel : shurikenLevel;
+				int& level = (avatarClass == AvatarClass::Princess)
+					? (forgeChoice == 0 ? royalFocusLevel : moonBloomLevel)
+					: (forgeChoice == 0 ? swordLevel : shurikenLevel);
 				const int cost = upgradeCost(level);
 				if (level < MaxUpgradeLevel && coins >= cost)
 				{
@@ -1081,9 +1197,9 @@ namespace ninja_lirux
 			if (mouseLeftClicked)
 			{
 				activate = false;
-				for (int i = 0; i < 4; ++i)
+				for (int i = 0; i < 6; ++i)
 				{
-					const float y = 205.f + static_cast<float>(i) * 70.f;
+					const float y = 172.f + static_cast<float>(i) * 62.f;
 					if (isHovering(makeRect(390.f, y, 500.f, 52.f)))
 					{
 						settingsChoice = i;
@@ -1097,11 +1213,25 @@ namespace ninja_lirux
 				if (settingsChoice == 0) screen = settingsReturn;
 				else if (settingsChoice == 1) { audio.setSfxEnabled(!audio.isSfxEnabled()); saveProgress(); }
 				else if (settingsChoice == 2) { audio.setMusicEnabled(!audio.isMusicEnabled()); saveProgress(); }
+				else if (settingsChoice == 3) { fullscreen = !fullscreen; applyDisplayMode(); saveProgress(); }
+				else if (settingsChoice == 4) { screen = Screen::Controls; }
 				else returnToLobby();
 				return;
 			}
-			if (up) settingsChoice = (settingsChoice + 3) % 4;
-			if (down) settingsChoice = (settingsChoice + 1) % 4;
+			if (up) settingsChoice = (settingsChoice + 5) % 6;
+			if (down) settingsChoice = (settingsChoice + 1) % 6;
+			return;
+		}
+
+		if (screen == Screen::Controls)
+		{
+			const bool back = enter || keyJustPressed(sf::Keyboard::Key::Escape) ||
+				(mouseLeftClicked && isHovering(makeRect(78.f, 630.f, 220.f, 40.f)));
+			if (back)
+			{
+				screen = Screen::Settings;
+				settingsChoice = 4;
+			}
 			return;
 		}
 
@@ -1214,7 +1344,8 @@ namespace ninja_lirux
 		if (ammo < 5)
 		{
 			ammoRegenTimer += dt;
-			const float regenDelay = std::max(2.1f, (avatarClass == AvatarClass::Marksman ? 3.5f : 4.4f) - static_cast<float>(shurikenLevel) * 0.16f);
+			const int rechargeLevel = (avatarClass == AvatarClass::Princess) ? royalFocusLevel : shurikenLevel;
+			const float regenDelay = std::max(2.1f, (avatarClass == AvatarClass::Marksman ? 3.5f : 4.4f) - static_cast<float>(rechargeLevel) * 0.16f);
 			if (ammoRegenTimer >= regenDelay)
 			{
 				ammoRegenTimer = 0.f;
@@ -1511,7 +1642,7 @@ namespace ninja_lirux
 		else
 		{
 			// Marksman Assassin Primary: Equipped Bow Precision Shot
-			if (primaryFire && attackTime <= 0.03f)
+			if (primaryFire && attackTime <= 0.03f && avatarClass == AvatarClass::Marksman)
 			{
 				const float baseDur = 0.36f / bow.speedMult;
 				attackDuration = baseDur;
@@ -1528,6 +1659,47 @@ namespace ninja_lirux
 				}
 				audio.play(SoundEffect::BowShot, isCrit ? 1.15f : 1.0f, 0.95f);
 				spawnBurst(playerPosition + sf::Vector2f(facingRight ? 46.f : 2.f, 26.f), bow.glowColor, 5, 0.7f, true);
+			}
+
+			// Moon Princess Primary: a long-range Moonfire orb. No string, no arrow -
+			// she charges a slow, heavy sphere of moonlight that pierces a whole line.
+			if (primaryFire && attackTime <= 0.03f && avatarClass == AvatarClass::Princess)
+			{
+				// Royal Focus deepens the blast and quickens the cast; she never
+				// needs a bow, so her magic is her only damage track.
+				const float focus = static_cast<float>(royalFocusLevel);
+				const float baseDur = 0.44f / (1.f + focus * 0.035f);
+				attackDuration = baseDur;
+				attackTime = attackDuration;
+				throwTime = baseDur;
+				comboStep = 1;
+				++marksmanShotCount;
+				const bool isCrit = (marksmanShotCount % 4 == 0);
+				const float dir = facingRight ? 1.f : -1.f;
+				const sf::Color orbColor = isCrit ? royal::MagicBright : royal::Magic;
+				const float orbDamage = (1.9f + focus * 0.34f) * (isCrit ? 1.6f : 1.f) * playerDamageMult();
+				projectiles.push_back({
+					playerPosition + sf::Vector2f(facingRight ? 46.f : 0.f, 22.f),
+					{dir * 520.f, 0.f},
+					0.f,
+					orbDamage,
+					15.f,
+					3 + royalFocusLevel / 4,
+					0.f,
+					orbColor,
+					true,
+					false,
+					false,
+					false,
+					isCrit,
+					true,
+					true
+				});
+				audio.play(SoundEffect::BowShot, 0.78f, 1.28f);
+				spawnBurst(playerPosition + sf::Vector2f(facingRight ? 46.f : 0.f, 22.f), orbColor, isCrit ? 12 : 7, 0.85f, true);
+				spawnBurst(playerPosition + sf::Vector2f(facingRight ? 46.f : 0.f, 22.f),
+					Skins[static_cast<std::size_t>(skinIndex)].trail, 4, 0.55f, true);
+				if (isCrit) spawnFloatingText({playerPosition.x + 24.f, playerPosition.y - 20.f}, "FULL MOON", {255, 232, 168}, 16);
 			}
 
 			// Marksman Assassin Secondary: Kunai Close-Range Sweep + Twin Kunai Fan
@@ -1572,7 +1744,8 @@ namespace ninja_lirux
 			addShake(0.85f);
 			audio.play(SoundEffect::Ultimate, 1.f, 1.15f);
 
-			const sf::Color trailColor = (avatarClass == AvatarClass::Marksman) ? bow.glowColor : katana.glowColor;
+			const sf::Color trailColor = (avatarClass == AvatarClass::Marksman) ? bow.glowColor
+				: (avatarClass == AvatarClass::Princess ? Skins[static_cast<std::size_t>(skinIndex)].trail : katana.glowColor);
 			for (int i = 0; i < 6; ++i)
 			{
 				afterimages.push_back({
@@ -1588,7 +1761,34 @@ namespace ninja_lirux
 				});
 			}
 
-			if (avatarClass == AvatarClass::Marksman)
+			if (avatarClass == AvatarClass::Princess)
+			{
+				// Moon Bloom: the flower opens around her, shredding nearby foes,
+				// then she keeps double damage while the aura lasts.
+				bloomAnimTimer = 1.2f;
+				bloomBuffTimer = 9.f + static_cast<float>(moonBloomLevel) * 0.6f;
+				const float bloomRadius = 430.f + static_cast<float>(moonBloomLevel) * 9.f;
+				const sf::Vector2f bloomCenter{playerPosition.x + 24.f, playerPosition.y + 40.f};
+				spawnBurst(bloomCenter, royal::Magic, 34, 1.7f, true);
+				spawnBurst(bloomCenter, {255, 228, 168}, 18, 1.15f, true);
+				for (auto& enemy : enemies)
+				{
+					if (!enemy.alive) continue;
+					const float enemyCenter = enemy.position.x + (enemy.boss ? 34.f : 21.f);
+					if (std::abs(enemyCenter - (playerPosition.x + 24.f)) > bloomRadius) continue;
+					const float bloomDamage = 2.f * (enemy.boss
+						? (7.f + static_cast<float>(moonBloomLevel) * 1.1f)
+						: 999.f);
+					enemy.health -= bloomDamage;
+					enemy.hitFlash = 0.34f;
+					enemy.stunTimer = std::max(enemy.stunTimer, enemy.boss ? 0.8f : 0.35f);
+					spawnBurst(enemy.position + sf::Vector2f(24.f, 30.f), trailColor, 20, 1.5f, true);
+					spawnFloatingText({enemy.position.x + 20.f, enemy.position.y - 12.f},
+						"BLOOM -" + std::to_string(static_cast<int>(bloomDamage * 10.f)), trailColor, 18);
+				}
+				spawnFloatingText({playerPosition.x + 24.f, playerPosition.y - 26.f}, "MOON BLOOM  x2 DAMAGE!", trailColor, 20);
+			}
+			else if (avatarClass == AvatarClass::Marksman)
 			{
 				// Arrow Rain Volley Barrage across arena!
 				const float dir = facingRight ? 1.f : -1.f;
@@ -1848,6 +2048,11 @@ namespace ninja_lirux
 			if (rescueTimer > 5.4f)
 			{
 				rescuePhase = 3;
+				if (!princessUnlocked)
+				{
+					princessUnlocked = true;
+					saveProgress();
+				}
 				endingTimer = 0.f;
 				audio.setBossIntensity(false);
 				audio.playEndingSong();
@@ -2460,6 +2665,9 @@ namespace ninja_lirux
 
 	void Game::updateParticlesAndEffects(float dt)
 	{
+		bloomBuffTimer = std::max(0.f, bloomBuffTimer - dt);
+		bloomAnimTimer = std::max(0.f, bloomAnimTimer - dt);
+
 		for (auto& p : particles)
 		{
 			p.position += p.velocity * dt;

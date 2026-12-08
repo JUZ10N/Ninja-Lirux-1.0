@@ -18,7 +18,8 @@ namespace ninja_lirux
 
 	void Game::render()
 	{
-		window.setView(window.getDefaultView());
+		refreshUiView();
+		window.setView(uiView);
 		const DungeonTheme& theme = Themes[static_cast<std::size_t>(std::clamp(tier - 1, 0, 14))];
 		window.clear(theme.skyTop);
 
@@ -29,12 +30,14 @@ namespace ninja_lirux
 		if (screen == Screen::Ending) { drawEnding(); window.display(); return; }
 		if (screen == Screen::ModeSelect) { drawModeSelect(); window.display(); return; }
 		if (screen == Screen::Lobby) { drawLobby(); window.display(); return; }
+		if (screen == Screen::CharacterSelect) { drawCharacterSelect(); window.display(); return; }
 		if (screen == Screen::Map) { drawMap(); window.display(); return; }
 		if (screen == Screen::WeaponShop) { drawWeaponShop(); window.display(); return; }
 		if (screen == Screen::Inventory) { drawInventory(); window.display(); return; }
 		if (screen == Screen::SkinShop) { drawSkinShop(); window.display(); return; }
 		if (screen == Screen::Forge) { drawForge(); window.display(); return; }
 		if (screen == Screen::Settings) { drawSettings(); window.display(); return; }
+		if (screen == Screen::Controls) { drawControls(); window.display(); return; }
 
 		drawScenery();
 		drawWeather();
@@ -42,20 +45,22 @@ namespace ninja_lirux
 		const float shakeMag = shakeTrauma * shakeTrauma * 14.f;
 		const float t = animClock.getElapsedTime().asSeconds();
 		const sf::Vector2f shakeOffset{
-			std::sin(t * 73.f) * shakeMag,
-			std::cos(t * 61.f) * shakeMag * 0.8f
+			std::round(std::sin(t * 73.f) * shakeMag),
+			std::round(std::cos(t * 61.f) * shakeMag * 0.8f)
 		};
+		// Whole-pixel camera keeps the pixel art crisp while it scrolls.
 		sf::View worldView(sf::FloatRect(
-			{cameraX + shakeOffset.x, shakeOffset.y},
+			{std::round(cameraX + shakeOffset.x), shakeOffset.y},
 			{static_cast<float>(ScreenWidth), static_cast<float>(ScreenHeight)}
 		));
+		worldView.setViewport(uiView.getViewport());
 		window.setView(worldView);
 
 		drawLevel();
 		if (screen != Screen::Victory) drawPlayer();
 		drawCombatEffects();
 
-		window.setView(window.getDefaultView());
+		window.setView(uiView);
 		drawHud(window);
 
 		if (ultimateFlash > 0.f)
@@ -482,6 +487,21 @@ namespace ninja_lirux
 			stateDuration = 0.16f;
 			stateTime = stateDuration - dashTime;
 		}
+		else if (bloomAnimTimer > 0.f && avatarClass == AvatarClass::Princess)
+		{
+			// Row 6 frame 3 of her sheet is the royal bloom pose: hold it while
+			// the flower opens instead of flickering to an idle frame.
+			state = NinjaAnimState::Ultimate;
+			stateDuration = 1.2f;
+			stateTime = stateDuration - bloomAnimTimer;
+		}
+		else if (throwTime > 0.f && avatarClass == AvatarClass::Princess)
+		{
+			// Her orb cast takes priority so the cast row plays, not a blade slash.
+			state = NinjaAnimState::Throw;
+			stateDuration = std::max(0.08f, attackDuration);
+			stateTime = stateDuration - throwTime;
+		}
 		else if (attackTime > 0.f)
 		{
 			stateDuration = std::max(0.08f, attackDuration);
@@ -515,6 +535,142 @@ namespace ninja_lirux
 		const sf::Vector2f feetPos{playerPosition.x + 24.f, playerPosition.y + 62.f};
 		assets.drawAvatar(window, avatarClass, feetPos, 1.f, skinIndex, equippedKatana, equippedBow,
 			state, stateTime, stateDuration, facingRight);
+
+		if (avatarClass == AvatarClass::Princess && throwTime > 0.f)
+		{
+			// Skill activation: the sigil gathers in her hand before the orb leaves.
+			const float charge = 1.f - std::clamp(throwTime / std::max(0.08f, attackDuration), 0.f, 1.f);
+			const sf::Vector2f handPos{playerPosition.x + (facingRight ? 54.f : -6.f), playerPosition.y + 24.f};
+			sf::CircleShape sigil(12.f + charge * 12.f);
+			sigil.setOrigin({sigil.getRadius(), sigil.getRadius()});
+			sigil.setPosition(handPos);
+			sigil.setFillColor({royal::Magic.r, royal::Magic.g, royal::Magic.b, 55});
+			sigil.setOutlineThickness(2.f);
+			sigil.setOutlineColor({royal::MagicBright.r, royal::MagicBright.g, royal::MagicBright.b,
+				static_cast<std::uint8_t>(90.f + charge * 120.f)});
+			window.draw(sigil, sf::RenderStates(sf::BlendAdd));
+			drawCrownGlyph(window, handPos, 11.f + charge * 11.f,
+				{royal::MagicBright.r, royal::MagicBright.g, royal::MagicBright.b,
+					static_cast<std::uint8_t>(120.f + charge * 110.f)});
+			for (int i = 0; i < 4; ++i)
+			{
+				const float ang = charge * 120.f + static_cast<float>(i) * 90.f;
+				const float rad = ang * (Pi / 180.f);
+				sf::CircleShape rune(2.6f, 4);
+				rune.setOrigin({2.6f, 2.6f});
+				rune.setPosition(handPos + sf::Vector2f(std::cos(rad), std::sin(rad)) * (sigil.getRadius() * 1.35f));
+				rune.setRotation(sf::degrees(45.f));
+				rune.setFillColor({royal::MagicBright.r, royal::MagicBright.g, royal::MagicBright.b, 210});
+				window.draw(rune, sf::RenderStates(sf::BlendAdd));
+			}
+		}
+
+		if (avatarClass == AvatarClass::Princess && (bloomAnimTimer > 0.f || bloomBuffTimer > 0.f))
+		{
+			// Royal magic is violet on her sheet; the skin colourway no longer
+			// dyes her aura blue.
+			const sf::Color accent = royal::Magic;
+			const sf::Vector2f bloomCenter{playerPosition.x + 24.f, playerPosition.y + 40.f};
+			const float progress = bloomAnimTimer > 0.f ? 1.f - std::clamp(bloomAnimTimer / 1.2f, 0.f, 1.f) : 1.f;
+
+			if (bloomBuffTimer > 0.f)
+			{
+				const float pulse = 0.82f + 0.18f * std::sin(t * 7.5f);
+				drawSoftGlow(window, bloomCenter, 58.f * pulse, {royal::Magic.r, royal::Magic.g, royal::Magic.b, 130});
+
+				// Royal Shield bubble that holds the x2 damage aura.
+				sf::CircleShape bubble(47.f);
+				bubble.setOrigin({47.f, 47.f});
+				bubble.setPosition(bloomCenter);
+				bubble.setFillColor({royal::Magic.r, royal::Magic.g, royal::Magic.b, 30});
+				bubble.setOutlineThickness(2.f);
+				bubble.setOutlineColor({royal::MagicBright.r, royal::MagicBright.g, royal::MagicBright.b, 150});
+				window.draw(bubble, sf::RenderStates(sf::BlendAdd));
+
+				// Royal Blossom: petals keep circling her while the buff holds.
+				for (int i = 0; i < 7; ++i)
+				{
+					const float ang = t * 150.f + static_cast<float>(i) * 51.4f;
+					const float rad = ang * (Pi / 180.f);
+					sf::CircleShape petal(6.5f, 5);
+					petal.setScale({1.f, 0.55f});
+					petal.setOrigin({6.5f, 6.5f});
+					petal.setPosition(bloomCenter + sf::Vector2f(std::cos(rad) * 44.f, std::sin(rad) * 26.f + 4.f));
+					petal.setRotation(sf::degrees(ang + 20.f));
+					petal.setFillColor({accent.r, accent.g, accent.b, 185});
+					window.draw(petal, sf::RenderStates(sf::BlendAdd));
+				}
+
+				// Her crown floats over the aura.
+				drawCrownGlyph(window, {bloomCenter.x, bloomCenter.y - 74.f + std::sin(t * 3.f) * 3.f}, 30.f,
+					{royal::MagicBright.r, royal::MagicBright.g, royal::MagicBright.b, 190});
+			}
+
+			if (bloomAnimTimer > 0.f)
+			{
+				const auto alpha = static_cast<std::uint8_t>((1.f - progress) * 235.f);
+				const float radiusX = 44.f + progress * 165.f;
+
+				// Pillars of royal light rise behind her, as in the skill art.
+				for (int i = -1; i <= 1; ++i)
+				{
+					const float beamHeight = 58.f + 70.f * progress;
+					sf::RectangleShape beam({2.f, beamHeight});
+					beam.setOrigin({1.f, beamHeight});
+					beam.setPosition({bloomCenter.x + static_cast<float>(i) * 34.f,
+						GroundY - 8.f - std::abs(static_cast<float>(i)) * 7.f});
+					beam.setFillColor({royal::MagicBright.r, royal::MagicBright.g, royal::MagicBright.b,
+						static_cast<std::uint8_t>(static_cast<float>(alpha) * 0.30f)});
+					window.draw(beam, sf::RenderStates(sf::BlendAdd));
+				}
+
+				// Two magic circles rolling out along the floor.
+				for (int ring = 0; ring < 2; ++ring)
+				{
+					sf::CircleShape circle(radiusX * (ring == 0 ? 1.f : 0.70f));
+					circle.setScale({1.f, 0.30f});
+					circle.setOrigin({circle.getRadius(), circle.getRadius()});
+					circle.setPosition({bloomCenter.x, GroundY - 3.f});
+					circle.setFillColor(sf::Color::Transparent);
+					circle.setOutlineThickness(ring == 0 ? 3.5f : 2.f);
+					circle.setOutlineColor({royal::Magic.r, royal::Magic.g, royal::Magic.b, alpha});
+					window.draw(circle, sf::RenderStates(sf::BlendAdd));
+				}
+
+				// Rune blades standing around the circle, as in the area attack art.
+				for (int i = 0; i < 10; ++i)
+				{
+					const float ang = static_cast<float>(i) * 36.f;
+					const float rad = ang * (Pi / 180.f);
+					const float bladeHeight = 22.f + 30.f * progress;
+					sf::RectangleShape blade({4.5f, bladeHeight});
+					blade.setOrigin({2.25f, bladeHeight});
+					blade.setPosition({bloomCenter.x + std::cos(rad) * radiusX * 0.92f,
+						GroundY - 4.f + std::sin(rad) * radiusX * 0.26f});
+					blade.setRotation(sf::degrees(std::cos(rad) * 16.f));
+					blade.setFillColor({royal::Magic.r, royal::Magic.g, royal::Magic.b, alpha});
+					window.draw(blade, sf::RenderStates(sf::BlendAdd));
+				}
+
+				// Blossom petals sweeping outward.
+				for (int i = 0; i < 12; ++i)
+				{
+					const float ang = static_cast<float>(i) * 30.f + progress * 70.f;
+					const float rad = ang * (Pi / 180.f);
+					sf::CircleShape petal(10.f + progress * 9.f, 5);
+					petal.setScale({1.f, 0.6f});
+					petal.setOrigin({petal.getRadius(), petal.getRadius()});
+					petal.setPosition(bloomCenter + sf::Vector2f(std::cos(rad) * radiusX, std::sin(rad) * radiusX * 0.62f));
+					petal.setRotation(sf::degrees(ang + 18.f));
+					petal.setFillColor({accent.r, accent.g, accent.b, alpha});
+					window.draw(petal, sf::RenderStates(sf::BlendAdd));
+				}
+
+				// The royal crown sigil flares above her.
+				drawCrownGlyph(window, {bloomCenter.x, bloomCenter.y - 78.f - progress * 22.f}, 52.f,
+					{royal::MagicBright.r, royal::MagicBright.g, royal::MagicBright.b, alpha});
+			}
+		}
 
 		if (avatarClass == AvatarClass::Shinobi && attackTime > 0.f && assets.hasSwordTexture())
 		{
@@ -570,6 +726,44 @@ namespace ninja_lirux
 					shaft.setOutlineColor(sf::Color::White);
 					window.draw(shaft);
 				}
+			}
+			else if (proj.isOrb)
+			{
+				// Royal Magic projectile: a violet sphere with a crown sigil at its heart.
+				const float speed = std::hypot(proj.velocity.x, proj.velocity.y);
+				const sf::Vector2f dir = (speed > 1.f) ? sf::Vector2f{proj.velocity.x / speed, proj.velocity.y / speed}
+					: sf::Vector2f{1.f, 0.f};
+
+				// Sparkle streak trailing behind the orb.
+				for (int i = 1; i <= 3; ++i)
+				{
+					const sf::Vector2f tail = proj.position - dir * (static_cast<float>(i) * proj.radius * 0.95f);
+					sf::CircleShape spark(proj.radius * (0.40f - static_cast<float>(i) * 0.07f), 4);
+					spark.setOrigin({spark.getRadius(), spark.getRadius()});
+					spark.setPosition(tail);
+					spark.setRotation(sf::degrees(45.f));
+					spark.setFillColor({col.r, col.g, col.b, static_cast<std::uint8_t>(185 - i * 45)});
+					window.draw(spark, sf::RenderStates(sf::BlendAdd));
+				}
+
+				drawSoftGlow(window, proj.position, proj.radius * 2.4f, {col.r, col.g, col.b, 130});
+
+				sf::CircleShape body(proj.radius);
+				body.setOrigin({body.getRadius(), body.getRadius()});
+				body.setPosition(proj.position);
+				body.setFillColor({royal::MagicBright.r, royal::MagicBright.g, royal::MagicBright.b, 205});
+				window.draw(body);
+
+				sf::CircleShape rim(proj.radius * 1.08f);
+				rim.setOrigin({rim.getRadius(), rim.getRadius()});
+				rim.setPosition(proj.position);
+				rim.setFillColor(sf::Color::Transparent);
+				rim.setOutlineThickness(2.2f);
+				rim.setOutlineColor({col.r, col.g, col.b, 235});
+				window.draw(rim);
+
+				drawCrownGlyph(window, proj.position, proj.radius * 1.25f,
+					proj.isCrit ? sf::Color(255, 246, 214, 245) : sf::Color(242, 228, 255, 210));
 			}
 			else if (proj.isBossOrb)
 			{
@@ -759,7 +953,7 @@ namespace ninja_lirux
 			"HP " + std::to_string(hp) + " / " + std::to_string(hpMax));
 
 		// MP-style charge bar for the kunai / shuriken pool
-		const std::string secLabel = (avatarClass == AvatarClass::Marksman) ? "KUNAI" : "SHURIKEN";
+		const std::string secLabel = (avatarClass == AvatarClass::Shinobi) ? "SHURIKEN" : "KUNAI";
 		sf::CircleShape droplet(8.5f, 10);
 		droplet.setOrigin({8.5f, 8.5f});
 		droplet.setPosition({126.f, 68.f});
@@ -771,14 +965,17 @@ namespace ninja_lirux
 			secLabel + " " + std::to_string(ammo) + " / 5");
 		if (ammo < 5)
 		{
-			const float regenDelay = std::max(2.1f, (avatarClass == AvatarClass::Marksman ? 3.5f : 4.4f) - static_cast<float>(shurikenLevel) * 0.16f);
+			const int rechargeLevel = (avatarClass == AvatarClass::Princess) ? royalFocusLevel : shurikenLevel;
+			const float regenDelay = std::max(2.1f, (avatarClass == AvatarClass::Marksman ? 3.5f : 4.4f) - static_cast<float>(rechargeLevel) * 0.16f);
 			drawRect(target, {146.f, 80.f}, {220.f, 3.f}, ui::Track);
 			drawRect(target, {146.f, 80.f}, {220.f * std::clamp(ammoRegenTimer / regenDelay, 0.f, 1.f), 3.f}, ui::MpEdge);
 		}
 
 		// Class, weapon and cooldowns
-		const std::string clsTag = (avatarClass == AvatarClass::Shinobi) ? "SHINOBI" : "MARKSMAN";
-		drawText(target, font, clsTag + "  |  " + std::string(weapon.name), 12, {434.f, 8.f}, weapon.glowColor);
+		const std::string clsTag = (avatarClass == AvatarClass::Shinobi) ? "SHINOBI"
+			: (avatarClass == AvatarClass::Marksman ? "MARKSMAN" : "MOON PRINCESS");
+		const std::string gearTag = (avatarClass == AvatarClass::Princess) ? "MOONFIRE ORB" : std::string(weapon.name);
+		drawText(target, font, clsTag + "  |  " + gearTag, 12, {434.f, 8.f}, weapon.glowColor);
 
 		const std::string guardStr = (shieldCooldown <= 0.f) ? "READY" : (std::to_string(static_cast<int>(std::ceil(shieldCooldown))) + "s");
 		drawText(target, font, "PARRY F  " + guardStr, 12, {434.f, 30.f},
@@ -788,8 +985,10 @@ namespace ninja_lirux
 		drawText(target, font, "DASH SHIFT  " + dashStr, 12, {586.f, 30.f},
 			dashCooldown <= 0.f ? ui::BorderBright : ui::TextDim);
 
-		drawText(target, font, "FORGE " + std::to_string(swordLevel) + "/" + std::to_string(shurikenLevel),
-			12, {434.f, 56.f}, ui::TextDim);
+		const std::string forgeTag = (avatarClass == AvatarClass::Princess)
+			? "MAGIC F" + std::to_string(royalFocusLevel) + "/B" + std::to_string(moonBloomLevel)
+			: "FORGE " + std::to_string(swordLevel) + "/" + std::to_string(shurikenLevel);
+		drawText(target, font, forgeTag, 12, {434.f, 56.f}, ui::TextDim);
 
 		// Kills + coin pills
 		drawNinjaPanel(target, {760.f, 4.f}, {124.f, 28.f}, {52, 24, 74, 238}, {30, 14, 46, 238},
@@ -804,7 +1003,8 @@ namespace ninja_lirux
 
 		// Ultimate charge, drawn as the kit's bottom experience bar
 		const bool ultReady = (ultimate >= 100.f);
-		const std::string ultName = (avatarClass == AvatarClass::Marksman) ? "ARROW RAIN  E" : "PHANTOM  E";
+		const std::string ultName = (avatarClass == AvatarClass::Marksman) ? "ARROW RAIN  E"
+			: (avatarClass == AvatarClass::Princess ? "MOON BLOOM  E" : "PHANTOM  E");
 		drawNinjaPanel(target, {16.f, 662.f}, {604.f, 26.f}, {54, 24, 78, 238}, {30, 14, 46, 238},
 			ultReady ? ui::BorderBright : ui::Border, ui::Accent, ultReady);
 		drawText(target, font, ultReady ? ultName + " READY" : ultName, 12, {28.f, 669.f},
@@ -817,6 +1017,15 @@ namespace ninja_lirux
 		}
 		const std::string ultPct = std::to_string(static_cast<int>(ultimate)) + "%";
 		drawText(target, font, ultPct, 12, {568.f, 668.f}, ultReady ? ui::BorderBright : ui::Text);
+
+		if (bloomBuffTimer > 0.f)
+		{
+			drawNinjaPanel(target, {16.f, 630.f}, {252.f, 26.f}, {70, 30, 92, 240}, {38, 16, 56, 240},
+				ui::BorderBright, skin.trail, true);
+			drawCenteredText(target, font,
+				"MOON BLOOM  x2 DAMAGE  " + std::to_string(static_cast<int>(std::ceil(bloomBuffTimer))) + "s",
+				12, {142.f, 643.f}, skin.trail);
+		}
 
 		// Minimap strip or Endless wave status
 		if (gameMode != GameMode::Endless)
@@ -1246,6 +1455,82 @@ namespace ninja_lirux
 		drawCenteredText(window, font, "CLICK A MODE TO START       ESC  BACK", 14, {640.f, 590.f}, {255, 221, 152});
 	}
 
+	void Game::drawCharacterSelect() const
+	{
+		drawScenery();
+		drawWeather();
+		drawRect(window, {0.f, 0.f}, {static_cast<float>(ScreenWidth), static_cast<float>(ScreenHeight)}, {8, 12, 20, 215});
+
+		const Skin& skin = Skins[static_cast<std::size_t>(skinIndex)];
+		const float t = animClock.getElapsedTime().asSeconds();
+
+		drawCenteredText(window, font, "CHOOSE YOUR CHARACTER", 34, {640.f, 100.f}, {244, 246, 239});
+		drawKatanaDivider(window, {440.f, 138.f}, 400.f, skin.accent);
+
+		static const std::array<const char*, 3> names{{"SHADOW SHINOBI", "MARKSMAN ASSASSIN", "MOON PRINCESS"}};
+		static const std::array<const char*, 3> roles{{"KATANA & SHURIKEN", "BOW & KUNAI", "ROYAL MAGIC & MOONFIRE"}};
+
+		for (int i = 0; i < 3; ++i)
+		{
+			const AvatarClass cls = (i == 0) ? AvatarClass::Shinobi
+				: (i == 1 ? AvatarClass::Marksman : AvatarClass::Princess);
+			const bool locked = (cls == AvatarClass::Princess) && !princessUnlocked;
+			const bool selected = (i == charChoice);
+			const bool equipped = (avatarClass == cls);
+			const float x = 110.f + static_cast<float>(i) * 360.f;
+			const float y = 214.f;
+
+			const sf::Color border = locked ? sf::Color(126, 62, 82)
+				: (selected ? skin.trail : sf::Color(72, 92, 102));
+			drawNinjaPanel(window, {x, y}, {340.f, 382.f},
+				selected ? sf::Color(40, 70, 74, 242) : sf::Color(18, 26, 36, 232), {12, 16, 22, 235},
+				border, locked ? sf::Color(255, 132, 150) : skin.accent, selected);
+
+			drawCenteredText(window, font, names[static_cast<std::size_t>(i)], 19, {x + 170.f, y + 30.f},
+				selected ? skin.trail : sf::Color(232, 240, 235));
+			drawCenteredText(window, font, roles[static_cast<std::size_t>(i)], 12, {x + 170.f, y + 54.f}, {176, 194, 200});
+			drawKatanaDivider(window, {x + 24.f, y + 74.f}, 150.f, selected ? skin.accent : sf::Color(72, 92, 102));
+
+			const sf::Color previewTint = locked ? sf::Color(96, 88, 112, 220) : sf::Color::White;
+			assets.drawAvatar(window, cls, {x + 170.f, y + 272.f}, 1.5f, skinIndex, equippedKatana, equippedBow,
+				NinjaAnimState::Idle, t, 1.f, true, previewTint);
+
+			if (locked)
+			{
+				sf::CircleShape shackle(12.f);
+				shackle.setPointCount(24);
+				shackle.setOrigin({12.f, 15.f});
+				shackle.setPosition({x + 170.f, y + 296.f});
+				shackle.setFillColor(sf::Color::Transparent);
+				shackle.setOutlineThickness(3.f);
+				shackle.setOutlineColor({255, 150, 170});
+				window.draw(shackle);
+
+				drawRect(window, {x + 152.f, y + 300.f}, {36.f, 26.f}, {60, 34, 46, 240});
+				drawRect(window, {x + 158.f, y + 308.f}, {10.f, 10.f}, {255, 168, 186, 220});
+
+				drawCenteredText(window, font, "LOCKED", 15, {x + 170.f, y + 344.f}, {255, 158, 176});
+				drawCenteredText(window, font, "COMPLETE THE STORY", 11, {x + 170.f, y + 364.f}, {214, 176, 190});
+			}
+			else
+			{
+				drawCenteredText(window, font, equipped ? "EQUIPPED" : "PRESS ENTER", 13,
+					{x + 170.f, y + 352.f}, equipped ? sf::Color(150, 245, 190) : sf::Color(255, 224, 152));
+			}
+		}
+
+		const bool backHover = isHovering(makeRect(78.f, 630.f, 240.f, 42.f));
+		drawNinjaPanel(window, {78.f, 630.f}, {240.f, 42.f},
+			backHover ? sf::Color(48, 28, 34, 240) : sf::Color(20, 26, 36, 230), {12, 16, 22, 235},
+			backHover ? skin.accent : sf::Color(72, 92, 102), {220, 72, 82}, backHover);
+		drawCenteredText(window, font, "BACK TO LOBBY", 13, {198.f, 651.f}, {210, 224, 220});
+
+		drawText(window, font, "A / D  -  BROWSE     ENTER  -  EQUIP     ESC  -  BACK", 13, {360.f, 640.f}, {180, 198, 200});
+		drawText(window, font, "OUTFIT: " + std::string(skin.name) + "  -  THE COLORWAY APPLIES TO EVERY CHARACTER", 12,
+			{360.f, 662.f}, {160, 178, 190});
+		drawSettingsButton(window);
+	}
+
 	void Game::drawLobby() const
 	{
 		drawScenery();
@@ -1270,11 +1555,12 @@ namespace ninja_lirux
 
 		// Avatar Quick-Switcher Pill
 		const bool swHover = isHovering(makeRect(78.f, 152.f, 440.f, 48.f));
-		const std::string avName = (avatarClass == AvatarClass::Shinobi) ? "SHADOW SHINOBI" : "MARKSMAN ASSASSIN";
+		const std::string avName = (avatarClass == AvatarClass::Shinobi) ? "SHADOW SHINOBI"
+			: (avatarClass == AvatarClass::Marksman ? "MARKSMAN ASSASSIN" : "MOON PRINCESS");
 		drawNinjaPanel(window, {78.f, 152.f}, {440.f, 48.f},
 			swHover ? sf::Color(58, 28, 36, 242) : sf::Color(24, 30, 42, 235), {12, 16, 24, 235},
 			swHover ? skin.trail : sf::Color(225, 76, 86), skin.accent, swHover);
-		drawCenteredText(window, font, "AVATAR: " + avName + "  (CLICK / TAB TO SWITCH)", 13, {298.f, 176.f}, {255, 224, 150});
+		drawCenteredText(window, font, "AVATAR: " + avName + "  (CLICK / TAB TO CHOOSE)", 13, {298.f, 176.f}, {255, 224, 150});
 
 		// Live Avatar Preview on right side of header
 		assets.drawAvatar(window, avatarClass, {745.f, 206.f}, 1.25f, skinIndex, equippedKatana, equippedBow,
@@ -1282,18 +1568,25 @@ namespace ninja_lirux
 		drawText(window, font, "KATANA: " + std::string(katana.name), 12, {795.f, 158.f}, katana.glowColor);
 		drawText(window, font, "BOW: " + std::string(bow.name), 12, {795.f, 180.f}, bow.glowColor);
 
-		static const std::array<const char*, 6> labels{{
-			"DUNGEON MAP", "ENDLESS WAVES", "WEAPON SHOP",
-			"INVENTORY", "SKIN SHOP", "WEAPON FORGE"
+		const bool princessActive = (avatarClass == AvatarClass::Princess);
+		const std::array<std::string, 6> labels{{
+			"DUNGEON MAP", "ENDLESS WAVES",
+			princessActive ? "ARMORY (MAGIC USER)" : "WEAPON SHOP",
+			"INVENTORY", "SKIN SHOP",
+			princessActive ? "ROYAL MAGIC FORGE" : "WEAPON FORGE"
 		}};
 		const std::array<std::string, 6> details{{
 			"Enter the 15 dungeons & bosses (Tier " + std::to_string(unlockedTier) + ")",
 			"Survive scaling waves  |  Best: Wave " + std::to_string(highestWave),
-			"Buy new Katanas & Bows for combat",
+			princessActive ? "She wields royal magic - no steel to buy"
+				: "Buy new Katanas & Bows for combat",
 			"Switch Avatar & equip owned Katanas / Bows / Skins",
 			"Unlock 5 shinobi colorways & slash trails",
-			"Upgrade Katana (" + std::to_string(swordLevel) + "/" + std::to_string(MaxUpgradeLevel) +
-				") & Ranged (" + std::to_string(shurikenLevel) + "/" + std::to_string(MaxUpgradeLevel) + ")"
+			princessActive
+				? "Royal Focus " + std::to_string(royalFocusLevel) + "/" + std::to_string(MaxUpgradeLevel) +
+					"  &  Moon Bloom " + std::to_string(moonBloomLevel) + "/" + std::to_string(MaxUpgradeLevel)
+				: "Upgrade Katana (" + std::to_string(swordLevel) + "/" + std::to_string(MaxUpgradeLevel) +
+					") & Ranged (" + std::to_string(shurikenLevel) + "/" + std::to_string(MaxUpgradeLevel) + ")"
 		}};
 
 		for (int i = 0; i < 6; ++i)
@@ -1302,6 +1595,7 @@ namespace ninja_lirux
 			const float y = 230.f + static_cast<float>(i / 3) * 182.f;
 			const sf::FloatRect cardRect = makeRect(x, y, 356.f, 156.f);
 			const bool selected = (i == lobbyChoice) || isHovering(cardRect);
+			const bool armoryLocked = (princessActive && i == 2);
 			const sf::Color topCol = (i == 1)
 				? (selected ? sf::Color(74, 34, 24, 242) : sf::Color(30, 20, 22, 232))
 				: (selected ? sf::Color(38, 66, 70, 242) : sf::Color(18, 26, 36, 232));
@@ -1309,7 +1603,8 @@ namespace ninja_lirux
 				selected ? skin.trail : sf::Color(72, 92, 102),
 				(i == 1) ? sf::Color(255, 184, 96) : sf::Color(232, 76, 86), selected);
 			drawText(window, font, labels[static_cast<std::size_t>(i)], 20, {x + 22.f, y + 32.f},
-				selected ? ((i == 1) ? sf::Color(255, 214, 120) : skin.trail) : sf::Color(232, 240, 235));
+				armoryLocked ? sf::Color(138, 148, 158)
+				: (selected ? ((i == 1) ? sf::Color(255, 214, 120) : skin.trail) : sf::Color(232, 240, 235)));
 			drawKatanaDivider(window, {x + 22.f, y + 66.f}, 145.f, selected ? skin.accent : sf::Color(72, 92, 102));
 			drawText(window, font, details[static_cast<std::size_t>(i)], 13, {x + 22.f, y + 88.f}, {178, 196, 202});
 		}
@@ -1386,8 +1681,33 @@ namespace ninja_lirux
 		drawRect(window, {0.f, 0.f}, {static_cast<float>(ScreenWidth), static_cast<float>(ScreenHeight)}, {8, 12, 20, 215});
 
 		const Skin& skin = Skins[static_cast<std::size_t>(skinIndex)];
-		drawShadowText(window, font, "SHINOBI WEAPON ARMORY", 34, {74.f, 44.f}, {244, 246, 239});
-		drawText(window, font, "COINS  " + std::to_string(coins) + "     |     BUY KATANAS & BOWS FOR COMBAT", 15, {74.f, 92.f}, {255, 221, 152});
+		const bool magicUser = (avatarClass == AvatarClass::Princess);
+		drawShadowText(window, font, magicUser ? "ROYAL MAGIC - NO ARMORY" : "SHINOBI WEAPON ARMORY",
+			34, {74.f, 44.f}, {244, 246, 239});
+		drawText(window, font, magicUser
+			? "THE PRINCESS NEVER TOUCHES STEEL - HER POWER COMES FROM THE FORGE"
+			: "COINS  " + std::to_string(coins) + "     |     BUY KATANAS & BOWS FOR COMBAT",
+			15, {74.f, 92.f}, {255, 221, 152});
+
+		if (magicUser)
+		{
+			drawNinjaPanel(window, {180.f, 210.f}, {920.f, 190.f}, {34, 30, 60, 238}, {14, 12, 26, 240},
+				royal::Magic, royal::MagicBright, true);
+			drawCrownGlyph(window, {640.f, 272.f}, 54.f,
+				{royal::MagicBright.r, royal::MagicBright.g, royal::MagicBright.b, 205});
+			drawCenteredText(window, font, "MAGIC USERS DO NOT VISIT THE ARMORY", 20, {640.f, 328.f}, royal::MagicBright);
+			drawCenteredText(window, font,
+				"ROYAL FOCUS " + std::to_string(royalFocusLevel) + "/" + std::to_string(MaxUpgradeLevel) +
+				"    |    MOON BLOOM " + std::to_string(moonBloomLevel) + "/" + std::to_string(MaxUpgradeLevel),
+				15, {640.f, 360.f}, {206, 212, 232});
+
+			const bool magicBackHover = isHovering(makeRect(505.f, 622.f, 270.f, 44.f));
+			drawNinjaPanel(window, {505.f, 622.f}, {270.f, 44.f},
+				magicBackHover ? sf::Color(36, 58, 68, 245) : sf::Color(20, 30, 40, 235), {12, 16, 22, 235},
+				magicBackHover ? skin.accent : sf::Color(72, 98, 106), skin.accent, magicBackHover);
+			drawCenteredText(window, font, "RETURN TO LOBBY", 13, {640.f, 644.f}, {255, 221, 152});
+			return;
+		}
 
 		// Tabs: Katana Shop & Bow Shop
 		const bool kTab = (shopTab == 0);
@@ -1435,7 +1755,7 @@ namespace ninja_lirux
 		const WeaponDef& sel = catalog[selIdx];
 		drawNinjaPanel(window, {74.f, 456.f}, {1132.f, 68.f}, {20, 26, 36, 232}, {12, 16, 24, 235},
 			sel.glowColor, sel.bladeColor, true);
-		drawText(window, font, std::string(sel.name) + "   —   " + sel.perk, 16, {100.f, 478.f}, {238, 244, 242});
+		drawText(window, font, std::string(sel.name) + "   |   " + sel.perk, 16, {100.f, 478.f}, {238, 244, 242});
 
 		const bool owned = ownedArr[selIdx];
 		const bool eq = (equippedIdx == shopWeaponIndex);
@@ -1471,7 +1791,8 @@ namespace ninja_lirux
 
 		// Left: Avatar Switcher + Showcase Card
 		const bool swHover = isHovering(makeRect(74.f, 152.f, 360.f, 52.f));
-		const std::string avLabel = (avatarClass == AvatarClass::Shinobi) ? "AVATAR: SHADOW SHINOBI" : "AVATAR: MARKSMAN ASSASSIN";
+		const std::string avLabel = (avatarClass == AvatarClass::Shinobi) ? "AVATAR: SHADOW SHINOBI"
+			: (avatarClass == AvatarClass::Marksman ? "AVATAR: MARKSMAN ASSASSIN" : "AVATAR: MOON PRINCESS");
 		drawNinjaPanel(window, {74.f, 152.f}, {360.f, 52.f},
 			swHover ? sf::Color(86, 30, 38, 242) : sf::Color(42, 22, 28, 238), {14, 12, 18, 240},
 			swHover ? skin.trail : sf::Color(235, 82, 92), {255, 210, 120}, swHover);
@@ -1483,14 +1804,28 @@ namespace ninja_lirux
 		assets.drawAvatar(window, avatarClass, {254.f, 396.f}, 2.0f, skinIndex, equippedKatana, equippedBow,
 			NinjaAnimState::Idle, t, 1.f, true);
 
-		drawCenteredText(window, font, (avatarClass == AvatarClass::Shinobi) ? "KATANA VANGUARD" : "PHANTOM ARCHER",
+		drawCenteredText(window, font, (avatarClass == AvatarClass::Shinobi) ? "KATANA VANGUARD"
+			: (avatarClass == AvatarClass::Marksman ? "PHANTOM ARCHER" : "ROYAL MOON MAGE"),
 			15, {254.f, 434.f}, skin.trail);
 		drawKatanaDivider(window, {110.f, 460.f}, 275.f, skin.accent);
 
-		drawKatanaIcon(window, {124.f, 504.f}, 0.85f, katana);
-		drawText(window, font, "KATANA: " + std::string(katana.name), 12, {168.f, 496.f}, katana.glowColor);
-		drawBowIcon(window, {124.f, 556.f}, 0.85f, bow);
-		drawText(window, font, "BOW: " + std::string(bow.name), 12, {168.f, 548.f}, bow.glowColor);
+		if (avatarClass == AvatarClass::Princess)
+		{
+			drawCrownGlyph(window, {124.f, 500.f}, 26.f,
+				{royal::MagicBright.r, royal::MagicBright.g, royal::MagicBright.b, 210});
+			drawText(window, font, "MAGIC: MOONFIRE ORB", 12, {168.f, 496.f}, royal::MagicBright);
+			drawText(window, font, "ROYAL FOCUS " + std::to_string(royalFocusLevel) + "/" + std::to_string(MaxUpgradeLevel),
+				12, {168.f, 534.f}, {204, 214, 232});
+			drawText(window, font, "MOON BLOOM " + std::to_string(moonBloomLevel) + "/" + std::to_string(MaxUpgradeLevel),
+				12, {168.f, 566.f}, {204, 214, 232});
+		}
+		else
+		{
+			drawKatanaIcon(window, {124.f, 504.f}, 0.85f, katana);
+			drawText(window, font, "KATANA: " + std::string(katana.name), 12, {168.f, 496.f}, katana.glowColor);
+			drawBowIcon(window, {124.f, 556.f}, 0.85f, bow);
+			drawText(window, font, "BOW: " + std::string(bow.name), 12, {168.f, 548.f}, bow.glowColor);
+		}
 
 		// Right: Category Tabs
 		const std::array<const char*, 3> tabs{{"KATANAS", "BOWS", "SKINS"}};
@@ -1631,33 +1966,54 @@ namespace ninja_lirux
 		drawRect(window, {0.f, 0.f}, {static_cast<float>(ScreenWidth), static_cast<float>(ScreenHeight)}, {8, 12, 20, 212});
 
 		const Skin& skin = Skins[static_cast<std::size_t>(skinIndex)];
-		drawShadowText(window, font, "WEAPON UPGRADE FORGE", 36, {74.f, 58.f}, {244, 246, 239});
+		const bool princessForge = (avatarClass == AvatarClass::Princess);
+		const std::array<const char*, 2> titles = princessForge
+			? std::array<const char*, 2>{{"ROYAL FOCUS (MOONFIRE ORB)", "MOON BLOOM (ULTIMATE AURA)"}}
+			: std::array<const char*, 2>{{"MELEE MASTERY (KATANA & KUNAI SWEEP)", "RANGED MASTERY (BOW & SHURIKEN)"}};
+		const std::array<const char*, 2> notes = princessForge
+			? std::array<const char*, 2>{{"DAMAGE, PIERCE AND A FASTER CAST", "BLOOM POWER AND A LONGER x2 AURA"}}
+			: std::array<const char*, 2>{{"SWING DAMAGE AND THE KUNAI SWEEP", "SHOT DAMAGE AND AMMO RECHARGE"}};
+		const sf::Color magicEdge = princessForge ? royal::Magic : sf::Color(66, 87, 94);
+		const sf::Color magicFill = princessForge ? royal::MagicBright : skin.accent;
+
+		drawShadowText(window, font, princessForge ? "ROYAL MAGIC FORGE" : "WEAPON UPGRADE FORGE",
+			36, {74.f, 58.f}, {244, 246, 239});
 		drawText(window, font, "NINJA COINS  " + std::to_string(coins), 16, {76.f, 108.f}, {255, 221, 152});
+		drawText(window, font, princessForge
+			? "SHE CHANNELS MOONLIGHT - NO KATANAS, NO BOWS, ONLY MAGIC"
+			: "TEN LEVELS PER TRACK - EACH ONE COSTS MORE THAN THE LAST",
+			13, {76.f, 134.f}, {168, 188, 194});
 
 		for (int i = 0; i < 2; ++i)
 		{
-			const int level = (i == 0) ? swordLevel : shurikenLevel;
+			const int level = princessForge ? (i == 0 ? royalFocusLevel : moonBloomLevel)
+				: (i == 0 ? swordLevel : shurikenLevel);
 			const int cost = upgradeCost(level);
 			const float y = 220.f + static_cast<float>(i) * 140.f;
 			const bool selected = (i == forgeChoice) || isHovering(makeRect(180.f, y, 920.f, 104.f));
 
 			drawNinjaPanel(window, {180.f, y}, {920.f, 104.f},
-				selected ? sf::Color(40, 74, 76, 240) : sf::Color(18, 26, 36, 230), {12, 16, 22, 235},
-				selected ? skin.trail : sf::Color(66, 87, 94), {230, 76, 86}, selected);
-			drawText(window, font, i == 0 ? "MELEE MASTERY (KATANA & KUNAI SWEEP)" : "RANGED MASTERY (BOW & SHURIKEN + RECHARGE)",
-				20, {212.f, y + 18.f}, selected ? skin.accent : sf::Color(231, 238, 233));
+				selected ? (princessForge ? sf::Color(46, 40, 80, 242) : sf::Color(40, 74, 76, 240))
+					: sf::Color(18, 26, 36, 230),
+				{12, 16, 22, 235}, selected ? magicEdge : sf::Color(66, 87, 94), {230, 76, 86}, selected);
+			drawText(window, font, titles[static_cast<std::size_t>(i)], 18, {212.f, y + 12.f},
+				selected ? (princessForge ? royal::MagicBright : skin.accent) : sf::Color(231, 238, 233));
+			drawText(window, font, notes[static_cast<std::size_t>(i)], 12, {212.f, y + 36.f}, {168, 186, 192});
 
 			for (int p = 0; p < MaxUpgradeLevel; ++p)
 			{
-				drawRect(window, {212.f + static_cast<float>(p) * 28.f, y + 60.f}, {22.f, 10.f},
-					p < level ? skin.trail : sf::Color(46, 60, 68));
+				drawRect(window, {212.f + static_cast<float>(p) * 28.f, y + 66.f}, {22.f, 10.f},
+					p < level ? magicFill : sf::Color(46, 60, 68));
 			}
 			drawText(window, font, "LVL " + std::to_string(level) + "/" + std::to_string(MaxUpgradeLevel),
-				14, {512.f, y + 56.f}, {182, 200, 202});
+				14, {512.f, y + 62.f}, {182, 200, 202});
 
 			drawText(window, font, level >= MaxUpgradeLevel ? "MAX LEVEL" : ("UPGRADE  " + std::to_string(cost) + " COINS"),
-				16, {815.f, y + 40.f}, level >= MaxUpgradeLevel ? sf::Color(156, 220, 175) : sf::Color(255, 221, 152));
+				16, {815.f, y + 44.f}, level >= MaxUpgradeLevel ? sf::Color(156, 220, 175) : sf::Color(255, 221, 152));
 		}
+
+		drawCenteredText(window, font, "ENTER / CLICK A ROW TO UPGRADE       ESC  BACK", 13, {640.f, 512.f},
+			{176, 194, 198});
 
 		const bool backHover = isHovering(makeRect(505.f, 550.f, 270.f, 42.f));
 		drawNinjaPanel(window, {505.f, 550.f}, {270.f, 42.f},
@@ -1675,16 +2031,18 @@ namespace ninja_lirux
 		drawCenteredText(window, font, "SETTINGS", 38, {640.f, 122.f}, {244, 246, 239});
 		drawKatanaDivider(window, {440.f, 160.f}, 400.f, {225, 74, 84});
 
-		const std::array<std::string, 4> rows{{
+		const std::array<std::string, 6> rows{{
 			"RESUME",
 			std::string("SFX  ") + (audio.isSfxEnabled() ? "ON" : "OFF"),
 			std::string("MUSIC  ") + (audio.isMusicEnabled() ? "ON" : "OFF"),
+			std::string("SCREEN  ") + (fullscreen ? "FULLSCREEN" : "WINDOWED"),
+			"CONTROLS",
 			"BACK TO LOBBY"
 		}};
 
 		for (int i = 0; i < static_cast<int>(rows.size()); ++i)
 		{
-			const float y = 205.f + static_cast<float>(i) * 70.f;
+			const float y = 172.f + static_cast<float>(i) * 62.f;
 			const bool selected = (settingsChoice == i) || isHovering(makeRect(390.f, y, 500.f, 52.f));
 			drawNinjaPanel(window, {390.f, y}, {500.f, 52.f},
 				selected ? sf::Color(40, 74, 76, 242) : sf::Color(18, 26, 36, 232), {12, 16, 22, 235},
@@ -1693,9 +2051,67 @@ namespace ninja_lirux
 				selected ? skin.accent : sf::Color(231, 238, 233));
 		}
 
-		drawCenteredText(window, font, "A/D MOVE   SPACE/W JUMP   SHIFT/K DASH   M1/J PRIMARY   M2/L SECONDARY   F PARRY   E ULTIMATE",
-			13, {640.f, 535.f}, {178, 198, 200});
-		drawCenteredText(window, font, "CLICK A ROW TO CHANGE IT       ESC / P RESUME", 14, {640.f, 598.f}, {255, 221, 152});
+		drawCenteredText(window, font, "CLICK A ROW TO CHANGE IT      F11  FULLSCREEN      ESC / P  RESUME",
+			14, {640.f, 576.f}, {255, 221, 152});
+		drawCenteredText(window, font, "OPEN CONTROLS FOR EVERY KEYBIND", 12, {640.f, 602.f}, {178, 198, 200});
+	}
+
+	void Game::drawControls() const
+	{
+		drawScenery();
+		drawRect(window, {0.f, 0.f}, {static_cast<float>(ScreenWidth), static_cast<float>(ScreenHeight)}, {8, 12, 20, 228});
+
+		const Skin& skin = Skins[static_cast<std::size_t>(skinIndex)];
+		drawCenteredText(window, font, "CONTROLS", 38, {640.f, 100.f}, {244, 246, 239});
+		drawKatanaDivider(window, {440.f, 138.f}, 400.f, skin.accent);
+
+		// Mirrors the real input code: A/D-arrows, Space/W, S/Down, Shift/K,
+		// M1/J, M2/L, F, E, P/Esc, F11, Tab, Enter.
+		struct BindingRow
+		{
+			const char* keys;
+			const char* label;
+		};
+		static const std::array<BindingRow, 6> moveRows{{
+			{"A / D  or  LEFT / RIGHT", "MOVE"},
+			{"SPACE / W", "JUMP  -  PRESS AGAIN FOR A DOUBLE JUMP"},
+			{"S / DOWN", "CROUCH  -  DOWN + JUMP DROPS THROUGH"},
+			{"SHIFT / K", "DASH"},
+			{"MOUSE 1 / J", "PRIMARY ATTACK"},
+			{"MOUSE 2 / L", "SECONDARY ATTACK"}
+		}};
+		static const std::array<BindingRow, 6> systemRows{{
+			{"F", "PARRY / GUARD"},
+			{"E", "ULTIMATE  -  FIRES AT 100%"},
+			{"P / ESC", "PAUSE / SETTINGS"},
+			{"F11", "FULLSCREEN ON / OFF"},
+			{"TAB", "SWITCH AVATAR IN MENUS"},
+			{"ENTER / CLICK", "CONFIRM  -  ESC BACK"}
+		}};
+
+		const auto drawColumn = [&](const std::array<BindingRow, 6>& bindings, float x)
+		{
+			for (int i = 0; i < static_cast<int>(bindings.size()); ++i)
+			{
+				const float y = 172.f + static_cast<float>(i) * 60.f;
+				drawNinjaPanel(window, {x, y}, {196.f, 36.f}, {26, 34, 46, 235}, {12, 16, 22, 235},
+					skin.trail, skin.accent, false);
+				drawCenteredText(window, font, bindings[static_cast<std::size_t>(i)].keys, 12,
+					{x + 98.f, y + 18.f}, {255, 232, 180});
+				drawText(window, font, bindings[static_cast<std::size_t>(i)].label, 13,
+					{x + 210.f, y + 9.f}, {214, 228, 230});
+			}
+		};
+		drawColumn(moveRows, 90.f);
+		drawColumn(systemRows, 664.f);
+
+		const bool backHover = isHovering(makeRect(78.f, 630.f, 220.f, 40.f));
+		drawNinjaPanel(window, {78.f, 630.f}, {220.f, 40.f},
+			backHover ? sf::Color(48, 28, 34, 240) : sf::Color(20, 26, 36, 230), {12, 16, 22, 235},
+			backHover ? skin.accent : sf::Color(72, 92, 102), {220, 72, 82}, backHover);
+		drawCenteredText(window, font, "BACK", 13, {188.f, 650.f}, {210, 224, 220});
+		drawText(window, font, "A / D  -  BROWSE MENUS      ENTER  -  CONFIRM      ESC  -  BACK", 13,
+			{330.f, 644.f}, {180, 198, 200});
 	}
 
 	void Game::drawLevelComplete() const

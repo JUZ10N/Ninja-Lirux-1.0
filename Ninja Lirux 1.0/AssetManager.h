@@ -21,7 +21,8 @@ namespace ninja_lirux
 		Hurt,
 		Death,
 		Crouch,
-		Throw
+		Throw,
+		Ultimate
 	};
 
 	// Sprites packed into assets/Ninja Trap Atlas.png (see ArtRects in the .cpp).
@@ -67,6 +68,11 @@ namespace ninja_lirux
 			int skinIndex, int bowIndex, NinjaAnimState state, float stateTime, float stateDuration,
 			bool facingRight, sf::Color tint = sf::Color::White) const;
 
+		// Moon princess player sheet (assets/princess_player_sheet.png), one row per state.
+		void drawPrincessPlayer(sf::RenderTarget& window, sf::Vector2f feetPos, float scale,
+			int skinIndex, NinjaAnimState state, float stateTime, float stateDuration,
+			bool facingRight, sf::Color tint = sf::Color::White) const;
+
 		void drawNinjaAfterimage(sf::RenderWindow& window, const Afterimage& ghost, int skinIndex) const;
 
 		void drawArrowBolt(sf::RenderTarget& window, sf::Vector2f pos, float angleDeg, float scale,
@@ -91,6 +97,7 @@ namespace ninja_lirux
 
 		const sf::Texture& endingArtTexture() const { return endingArt; }
 		bool hasEndingArt() const { return endingArtLoaded; }
+
 		bool hasTrapAtlas() const { return trapAtlasLoaded; }
 		void drawSwordFlourish(sf::RenderWindow& window, sf::Vector2f handPos, bool facingRight,
 			float swordAngleDeg, const WeaponDef& katana, float alphaScale) const;
@@ -100,6 +107,7 @@ namespace ninja_lirux
 
 		bool hasAvatarSprites() const { return avatarLoaded; }
 		bool hasArcherSprites() const { return archerLoaded; }
+		bool hasPrincessPlayerArt() const { return princessPlayerLoaded; }
 		bool hasArrowSprite() const { return arrowSpriteLoaded; }
 		bool hasPlatformTexture() const { return platformLoaded; }
 		bool hasBatSprites() const { return batLoaded; }
@@ -113,6 +121,9 @@ namespace ninja_lirux
 		bool loadAvatarSkin(std::size_t skinIndex);
 		bool loadArcherSources();
 		bool loadArcherSkin(std::size_t skinIndex);
+		void loadPrincessPlayerSheets();
+		bool loadPrincessPlayerSource();
+		bool loadPrincessPlayerSkin(std::size_t skinIndex);
 		void drawArtSprite(sf::RenderTarget& target, ArtSprite sprite, sf::Vector2f anchor, float width,
 			ArtAnchor mode, float rotationDeg = 0.f, bool flipX = false, sf::Color tint = sf::Color::White) const;
 
@@ -125,6 +136,10 @@ namespace ninja_lirux
 		sf::Texture batTexture;
 		std::array<std::unique_ptr<sf::Texture>, 5> archerTextures{};
 		std::array<std::unique_ptr<sf::Texture>, 5> arrowTextures{};
+		std::array<std::unique_ptr<sf::Texture>, 5> princessPlayerTextures{};
+		sf::Image princessPlayerSource;
+		bool princessPlayerSourceReady = false;
+		bool princessPlayerLoaded = false;
 
 		sf::Texture titleArt;
 		bool titleArtLoaded = false;

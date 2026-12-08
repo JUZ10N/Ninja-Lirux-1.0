@@ -49,6 +49,7 @@ namespace ninja_lirux
 		void handleDeath();
 		void triggerParry(sf::Vector2f location, Enemy* attacker);
 		void hitEnemiesInArc(float range, float damage, bool finisher, float chillDur = 0.f, bool shockwave = false);
+		float playerDamageMult() const;
 		void firePlayerArrow(const WeaponDef& bow, float angleOffsetDeg, float damageScale, bool isCrit);
 		void spawnBurst(sf::Vector2f origin, sf::Color color, int amount, float speedScale = 1.f, bool additive = false);
 		void spawnFloatingText(sf::Vector2f pos, const std::string& label, sf::Color color, unsigned size = 15);
@@ -59,6 +60,8 @@ namespace ninja_lirux
 		int healthCapacity() const;
 		void saveProgress();
 		void loadProgress();
+		void applyDisplayMode();
+		void refreshUiView();
 
 		// Rendering (implemented in GameRender.cpp)
 		void render();
@@ -75,12 +78,14 @@ namespace ninja_lirux
 		void drawStoryIntro() const;
 		void drawModeSelect() const;
 		void drawLobby() const;
+		void drawCharacterSelect() const;
 		void drawMap() const;
 		void drawWeaponShop() const;
 		void drawInventory() const;
 		void drawSkinShop() const;
 		void drawForge() const;
 		void drawSettings() const;
+		void drawControls() const;
 		void drawLevelComplete() const;
 		void drawGameOver() const;
 		void drawPrincessCage() const;
@@ -88,6 +93,10 @@ namespace ninja_lirux
 
 		sf::RenderWindow& window;
 		const sf::Font& font;
+		// Fixed 1280x720 play area, letterboxed into whatever screen we get.
+		sf::View uiView{sf::FloatRect({0.f, 0.f},
+			{static_cast<float>(ScreenWidth), static_cast<float>(ScreenHeight)})};
+		bool fullscreen = false;
 		AssetManager assets;
 		AudioSystem audio;
 		sf::Clock clock;
@@ -114,6 +123,7 @@ namespace ninja_lirux
 		int storyIndex = 0;
 		int modeChoice = 0;
 		int lobbyChoice = 0;
+		int charChoice = 0;
 		int shopTab = 0; // 0 = Katanas, 1 = Bows
 		int shopWeaponIndex = 0;
 		int invTab = 0;  // 0 = Katanas, 1 = Bows, 2 = Skins
@@ -126,6 +136,10 @@ namespace ninja_lirux
 		float endingTimer = 0.f;
 		int swordLevel = 0;
 		int shurikenLevel = 0;
+		// Princess magic tracks. She never buys weapons, so her forge feeds these.
+		int royalFocusLevel = 0;
+		int moonBloomLevel = 0;
+		bool princessUnlocked = false;
 		std::array<bool, 5> ownedSkins{{true, false, false, false, false}};
 		std::array<bool, 5> ownedKatanas{{true, false, false, false, false}};
 		std::array<bool, 5> ownedBows{{true, false, false, false, false}};
@@ -149,6 +163,8 @@ namespace ninja_lirux
 		float styleComboTimer = 0.f;
 		float ammoRegenTimer = 0.f;
 		float ultimate = 0.f;
+		float bloomBuffTimer = 0.f;   // Moon Bloom damage buff remaining (x2 while active)
+		float bloomAnimTimer = 0.f;   // Moon Bloom petal burst animation
 		float shieldCooldown = 0.f;
 		float shieldTime = 0.f;
 		float parryWindowTimer = 0.f;

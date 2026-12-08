@@ -19,7 +19,7 @@ namespace ninja_lirux
 	inline constexpr float PrincessCageX = WorldWidth - 340.f;
 	constexpr float Pi = 3.14159265f;
 
-	enum class AvatarClass { Shinobi, Marksman };
+	enum class AvatarClass { Shinobi, Marksman, Princess };
 
 	struct Skin
 	{
@@ -207,6 +207,7 @@ namespace ninja_lirux
 		bool isArrow = false;
 		bool isCrit = false;
 		bool alive = true;
+		bool isOrb = false;
 	};
 
 	struct Particle
@@ -332,6 +333,7 @@ namespace ninja_lirux
 		StoryIntro,
 		ModeSelect,
 		Lobby,
+		CharacterSelect,
 		Map,
 		WeaponShop,
 		Inventory,
@@ -339,6 +341,7 @@ namespace ninja_lirux
 		Forge,
 		Playing,
 		Settings,
+		Controls,
 		GameOver,
 		LevelComplete,
 		Victory,
@@ -466,6 +469,46 @@ namespace ninja_lirux
 			c.a = static_cast<std::uint8_t>(std::min(255.f, static_cast<float>(color.a) * 0.12f));
 			drawGlow(window, center, radius * t, c);
 		}
+	}
+
+	// Royal Magic palette taken from the princess skill sheet: violet sigils
+	// with a pale crown-white highlight.
+	namespace royal
+	{
+		inline const sf::Color Magic{206, 132, 255};
+		inline const sf::Color MagicBright{238, 200, 255};
+	}
+
+	// Crown sigil shared by her projectile and her ultimate. Built from convex
+	// spikes plus a band so it stays crisp at any size.
+	inline void drawCrownGlyph(sf::RenderTarget& window, sf::Vector2f center, float size, sf::Color color)
+	{
+		const float w = size;
+		const float h = size * 0.80f;
+		const auto spike = [&](sf::Vector2f a, sf::Vector2f b, sf::Vector2f c)
+		{
+			sf::ConvexShape tri(3);
+			tri.setPoint(0, a);
+			tri.setPoint(1, b);
+			tri.setPoint(2, c);
+			tri.setFillColor(color);
+			window.draw(tri, sf::RenderStates(sf::BlendAdd));
+		};
+		spike({center.x - w * 0.5f, center.y - h * 0.12f},
+			{center.x - w * 0.5f, center.y + h * 0.30f},
+			{center.x - w * 0.18f, center.y + h * 0.16f});
+		spike({center.x + w * 0.5f, center.y - h * 0.12f},
+			{center.x + w * 0.5f, center.y + h * 0.30f},
+			{center.x + w * 0.18f, center.y + h * 0.16f});
+		spike({center.x, center.y - h * 0.52f},
+			{center.x + w * 0.22f, center.y + h * 0.16f},
+			{center.x - w * 0.22f, center.y + h * 0.16f});
+
+		sf::RectangleShape band({w, h * 0.16f});
+		band.setOrigin({w * 0.5f, 0.f});
+		band.setPosition({center.x, center.y + h * 0.28f});
+		band.setFillColor(color);
+		window.draw(band, sf::RenderStates(sf::BlendAdd));
 	}
 
 	inline void drawPanel(sf::RenderTarget& window, sf::Vector2f position, sf::Vector2f size,
